@@ -12,3 +12,17 @@ geographyarcade-site.7z
 
 # Graphify knowledge graph (local only)
 graphify-out/
+
+# Secrets: keep tokens and keys out of Git
+.env
+.env.*
+*.pem
+*.key
+
+# Social drafts (regenerated weekly, keep brief in brand/ only)
+social/*
+!social/README.md
+# ...except the approved daily posts, which GitHub posts (.github/workflows/social-daily.yml)
+!social/daily/
+social/daily/*
+!social/daily/20[0-9][0-9]-*/

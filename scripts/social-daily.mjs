@@ -18,11 +18,14 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const require = createRequire(import.meta.url);
-const { Resvg } = require('@resvg/resvg-js');
+const Resvg = function (...a) { return new (require('@resvg/resvg-js').Resvg)(...a); }; // loaded only when images are made
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'dist');
 const OUT = join(ROOT, 'social', 'daily');
-const ENV_FILE = join(ROOT, '.env');
+const ENV_FILE = process.env.SOCIAL_ENV || join(ROOT, '.env');
+// On GitHub (.github/workflows/social-daily.yml) what has been posted is kept in a separate folder
+// that the workflow copies to and from the server, so a day is never posted twice.
+const STATE = process.env.SOCIAL_STATE || '';
 const SITE = 'geographyarcade.com';
 const countries = require(join(ROOT, 'data', 'countries.json'));
 
@@ -233,7 +236,16 @@ function approve(start, days) {
 // ---------- posting ----------
 const V = env.IG_API_VERSION || 'v23.0';
 async function call(url, opts) {
-  const res = await fetch(url, opts);
+  // When the PC has just woken up the internet may not be back yet ("fetch failed"): wait and try
+  // again for up to 10 minutes. Only a failed connection is retried, never an error reply.
+  let res;
+  for (let i = 1; ; i++) {
+    try { res = await fetch(url, opts); break; } catch (e) {
+      if (i >= 20) throw e;
+      if (i === 1) console.log('No internet yet, waiting...');
+      await new Promise((r) => setTimeout(r, 30000));
+    }
+  }
   const json = await res.json();
   if (!res.ok || json.error) throw new Error(`${url.split('?')[0]}: ${JSON.stringify(json.error || json)}`);
   return json;
@@ -277,14 +289,26 @@ async function refreshToken() {
   console.log('Instagram login renewed for another 60 days.');
 }
 
+// Read-only test that both logins work (posts nothing).
+async function check() {
+  const me = await ig('me', { fields: 'username' });
+  const page = await call(`https://graph.facebook.com/${V}/${env.FB_PAGE_ID}?fields=name&access_token=${env.FB_PAGE_ACCESS_TOKEN}`);
+  console.log(`Instagram login works (@${me.username}). Facebook Page login works (${page.name}).`);
+}
+
 async function post(date, dry) {
   const dir = join(OUT, date);
   const f = join(dir, 'item.json');
   if (!existsSync(f)) return console.log(`No post planned for ${date}.`);
   const item = JSON.parse(readFileSync(f, 'utf8'));
   if (!item.approved) return console.log(`${date} is not approved yet: nothing posted.`);
-  item.posted = item.posted || {};
-  const save = () => writeFileSync(f, JSON.stringify(item, null, 2));
+  const stateFile = STATE && join(STATE, `${date}.json`);
+  item.posted = { ...(item.posted || {}), ...(stateFile && existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, 'utf8')) : {}) };
+  const save = () => {
+    writeFileSync(f, JSON.stringify(item, null, 2));
+    if (stateFile) { mkdirSync(STATE, { recursive: true }); writeFileSync(stateFile, JSON.stringify(item.posted, null, 2)); }
+  };
+  if (item.posted.instagram && item.posted.story && item.posted.facebook && (!item.comment || item.posted.comment)) return console.log(`${date} is already posted.`);
   console.log(`${date}: ${item.type} quiz, ${item.country}${dry ? ' (dry run)' : ''}`);
   if (dry) return console.log(item.instagram + '\n---\n' + item.comment + '\n---\n' + item.facebook);
   await refreshToken();
@@ -316,5 +340,6 @@ const days = Number(values.days);
 const next = () => { const done = existsSync(OUT) ? readdirSync(OUT).filter((d) => /^\d{4}-/.test(d)).sort() : []; return done.length && done.at(-1) >= today() ? addDays(done.at(-1), 1) : addDays(today(), 1); };
 if (cmd === 'plan') plan(values.start || next(), days);
 else if (cmd === 'approve') approve(values.start || addDays(today(), 1), days);
+else if (cmd === 'check') check().catch((e) => { console.error('FAILED:', e.message); process.exit(1); });
 else if (cmd === 'post') post(values.date || today(), values.dry).catch((e) => { console.error('FAILED:', e.message); process.exit(1); });
 else console.log('Usage: node scripts/social-daily.mjs plan|approve|post [--start YYYY-MM-DD] [--date YYYY-MM-DD] [--dry]');
