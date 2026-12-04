@@ -5,12 +5,13 @@ name: Social daily post
 # The approved week (social/daily/<date>/) is committed by the Sunday planning routine.
 # What has been posted and the Instagram login (renewed every 30 days) live on the server in
 # ~/social-daily/ (outside the website), so a day is never posted twice.
-# GitHub often starts timed jobs late, so it runs at 16:00 and again at 18:00 Pakistan time;
-# the second run only posts what the first did not.
+# GitHub often starts timed jobs hours late (on 1 Dec 2026 the 16:00 run started at 04:45 the next
+# morning), so it is tried every hour from 15:17 to 21:17 Pakistan time (odd minutes are less busy).
+# The first run that starts posts the day; later ones see it is done. A run that GitHub starts outside
+# 15:00 to 23:59 Pakistan time posts nothing (POST_WINDOW), so there are no posts in the night.
 on:
   schedule:
-    - cron: '0 11 * * *' # 16:00 in Pakistan
-    - cron: '0 13 * * *' # 18:00 in Pakistan (catch-up)
+    - cron: '17 10-16 * * *' # 15:17 to 21:17 in Pakistan, every hour
   workflow_dispatch:
     inputs:
       mode:
@@ -68,6 +69,7 @@ jobs:
         env:
           SOCIAL_ENV: social.env
           SOCIAL_STATE: state
+          POST_WINDOW: ${{ github.event_name == 'schedule' && '15-24' || '' }}
         run: |
           if [ "${{ github.event.inputs.mode }}" = check ]; then node scripts/social-daily.mjs check
           else node scripts/social-daily.mjs post; fi

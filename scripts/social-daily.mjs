@@ -297,6 +297,12 @@ async function check() {
 }
 
 async function post(date, dry) {
+  // POST_WINDOW=15-24: only post between those hours, Pakistan time (used by the GitHub job).
+  if (process.env.POST_WINDOW) {
+    const [from, to] = process.env.POST_WINDOW.split('-').map(Number);
+    const hour = new Date(Date.now() + 5 * 3600e3).getUTCHours();
+    if (hour < from || hour >= to) return console.log(`It is ${hour}:00 in Pakistan, outside the posting hours: nothing posted.`);
+  }
   const dir = join(OUT, date);
   const f = join(dir, 'item.json');
   if (!existsSync(f)) return console.log(`No post planned for ${date}.`);
