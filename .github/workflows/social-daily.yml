@@ -1,21 +1,31 @@
 name: Social daily post
 
-# Posts the day's approved Geography Arcade post (Instagram post, answer comment, story and Facebook
-# post) with scripts/social-daily.mjs, so the owner's PC does not have to be on.
-# The approved week (social/daily/<date>/) is committed by the Sunday planning routine.
-# What has been posted and the Instagram login (renewed every 30 days) live on the server in
-# ~/social-daily/ (outside the website), so a day is never posted twice.
-# GitHub often starts timed jobs hours late (on 1 Dec 2026 the 16:00 run started at 04:45 the next
-# morning), so it is tried every hour from 15:17 to 21:17 Pakistan time (odd minutes are less busy).
-# The first run that starts posts the day; later ones see it is done. A run that GitHub starts outside
-# 15:00 to 23:59 Pakistan time posts nothing (POST_WINDOW), so there are no posts in the night.
+# Geography Arcade's daily post (Instagram post, answer comment, story and Facebook post) is made by
+# the Hostinger server itself: a server cron job runs ~/social-daily/run.sh at 14:00 UTC (19:00 in
+# Pakistan) with a catch-up at 16:00 UTC (21:00), which posts the day's approved folder with
+# scripts/social-daily.mjs. GitHub's own timer was dropped: in December 2026 it started runs up to
+# 13 hours late and on 7 Dec skipped every one.
+#
+# This workflow only copies what the server needs, and runs within seconds of a push:
+#   ~/social-daily/app/      the poster, the data it reads and social/daily/<date>/ (the approved posts)
+#   ~/social-daily/fb.env    Instagram user id and the Facebook Page login (from GitHub secrets)
+#   ~/social-daily/ig.env    the Instagram login, renewed by the poster every 30 days (never overwritten)
+#   ~/social-daily/state/    what has been posted, so a day is never posted twice
+#   ~/social-daily/log.txt   one block per run
+# Run by hand (Actions > Social daily post > Run workflow) with mode check (test the logins),
+# post (post today now, if not done yet) or log (show the end of the server log).
 on:
-  schedule:
-    - cron: '17 10-16 * * *' # 15:17 to 21:17 in Pakistan, every hour
+  push:
+    branches: [main]
+    paths:
+      - 'social/daily/**'
+      - 'scripts/social-daily.mjs'
+      - 'scripts/social-daily-run.sh'
+      - '.github/workflows/social-daily.yml'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'post = post today, check = only test the logins'
+        description: 'sync, check, post or log'
         default: check
 
 concurrency:
@@ -23,13 +33,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  post:
+  server:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
       - name: Connect to the server
         env:
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY_GEOGRAPHY }}
@@ -46,7 +53,7 @@ jobs:
           sed -i 's/^ *//' ~/.ssh/known_hosts
           echo 'SSH=ssh -p 65002 -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes' >> "$GITHUB_ENV"
           echo 'HOST=u320645487@145.79.31.12' >> "$GITHUB_ENV"
-      - name: Get the logins and what has been posted
+      - name: Copy the poster, the approved posts and the logins to the server
         env:
           IG_USER_ID: ${{ secrets.IG_USER_ID }}
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
@@ -54,30 +61,25 @@ jobs:
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           FB_PAGE_ACCESS_TOKEN: ${{ secrets.FB_PAGE_ACCESS_TOKEN }}
         run: |
-          mkdir -p state
-          $SSH $HOST 'mkdir -p ~/social-daily/state && chmod 700 ~/social-daily'
-          rsync -rz -e "$SSH" $HOST:social-daily/state/ state/
-          umask 077
-          # The server copy of the Instagram login wins: it is the one renewed by earlier runs.
-          if $SSH $HOST 'test -s ~/social-daily/ig.env'; then
-            $SSH $HOST 'cat ~/social-daily/ig.env' > ig.env
-          else
-            printf 'IG_ACCESS_TOKEN=%s\nIG_TOKEN_REFRESHED=%s\n' "$IG_ACCESS_TOKEN" "$IG_TOKEN_REFRESHED" > ig.env
-          fi
-          { printf 'IG_USER_ID=%s\nFB_PAGE_ID=%s\nFB_PAGE_ACCESS_TOKEN=%s\n' "$IG_USER_ID" "$FB_PAGE_ID" "$FB_PAGE_ACCESS_TOKEN"; cat ig.env; } > social.env
-      - name: Post today
+          $SSH $HOST 'umask 077; mkdir -p ~/social-daily/state ~/social-daily/app && chmod 700 ~/social-daily; rm -f ~/domains/geographyarcade.com/public_html/zz-cron-8f3k2.txt'
+          rsync -rzR --delete-after -e "$SSH" scripts/social-daily.mjs scripts/pin-images.js data/countries.json social/daily $HOST:social-daily/app/
+          rsync -z -e "$SSH" scripts/social-daily-run.sh $HOST:social-daily/run.sh
+          printf 'IG_USER_ID=%s\nFB_PAGE_ID=%s\nFB_PAGE_ACCESS_TOKEN=%s\n' "$IG_USER_ID" "$FB_PAGE_ID" "$FB_PAGE_ACCESS_TOKEN" \
+            | $SSH $HOST 'umask 077; cat > ~/social-daily/fb.env'
+          # The Instagram login on the server is the renewed one: only fill it in if it is missing.
+          printf 'IG_ACCESS_TOKEN=%s\nIG_TOKEN_REFRESHED=%s\n' "$IG_ACCESS_TOKEN" "$IG_TOKEN_REFRESHED" \
+            | $SSH $HOST 'umask 077; test -s ~/social-daily/ig.env || cat > ~/social-daily/ig.env'
+      - name: Run on the server
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.mode != 'sync'
         env:
-          SOCIAL_ENV: social.env
-          SOCIAL_STATE: state
-          POST_WINDOW: ${{ github.event_name == 'schedule' && '15-24' || '' }}
+          MODE: ${{ github.event.inputs.mode }}
         run: |
-          if [ "${{ github.event.inputs.mode }}" = check ]; then node scripts/social-daily.mjs check
-          else node scripts/social-daily.mjs post; fi
-      - name: Save what was posted and the login
+          case "$MODE" in
+            check) $SSH $HOST 'sh ~/social-daily/run.sh check' ;;
+            post) $SSH $HOST 'sh ~/social-daily/run.sh post' ;;
+          esac
+          echo '--- end of the server log'
+          $SSH $HOST 'tail -n 40 ~/social-daily/log.txt 2>/dev/null' | sed -E 's/(access_token=)[^& ]+/\1***/g'
+      - name: Clean up
         if: always()
-        run: |
-          if [ -s social.env ]; then
-            grep -E '^IG_(ACCESS_TOKEN|TOKEN_REFRESHED)=' social.env | $SSH $HOST 'umask 077; cat > ~/social-daily/ig.env'
-          fi
-          rsync -rz -e "$SSH" state/ $HOST:social-daily/state/
-          rm -f ~/.ssh/deploy_key social.env ig.env
+        run: rm -f ~/.ssh/deploy_key
