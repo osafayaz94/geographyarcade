@@ -238,6 +238,10 @@ const releaseDate = (p) => { for (const [d, f] of RELEASES) if (f(p)) return d; 
 const heldBack = (p, lang) => { if (!GOOGLE_LANGS.includes(lang)) return true; const d = releaseDate(p); return !!d && (RELEASES_PAUSED || TODAY < d); };
 const heldMap = Object.fromEntries(LANGS.map((l) => [l, []]));
 
+// PeerPush badge, English home page footer only. A saved copy, so visitors load nothing from PeerPush.
+// It says "Coming soon": fetch https://peerpush.com/p/geography-arcade/badge.png again once the listing launches.
+const PEERPUSH = '<a style="flex-basis:100%;margin-top:.5rem" href="https://peerpush.com/p/geography-arcade" target="_blank" rel="noopener"><img src="/peerpush-badge.webp" alt="Geography Arcade on PeerPush" width="200" height="57" loading="lazy"></a>';
+
 function page(lang, p, { title, desc, body, crumbs = [], jsonld = [], preload, script = false, printJs = false, nav, noindex = false }) {
   desc = fitDescription(desc);
   const held = !noindex && heldBack(p, lang);
@@ -295,7 +299,7 @@ ${body}
 </main>
 <footer><div class="wrap">
 <a href="${url(lang)}">${esc(SITE)}</a>${navItems.map(([k, h]) => `<a href="${url(lang, h)}">${esc(t(lang, k))}</a>`).join('')}<a href="${url(lang, 'world/')}">${esc(tt(lang, 'worldGames'))}</a><a href="${url(lang, 'lists/')}">${esc(tt(lang, 'l.related'))}</a><a href="${url(lang, 'organizations/')}">${esc((PAGES[lang] || PAGES.en).orgHubTitle.split(':')[0].split('：')[0].trim())}</a><a href="${url(lang, 'history/')}">${esc((PAGES[lang] || PAGES.en).histHubShort)}</a><a href="${url(lang, 'about/')}">${esc(t(lang, 'navAbout'))}</a><a href="${url(lang, 'about-us/')}">${esc((PAGES[lang] || PAGES.en).navUs)}</a><a href="${url(lang, 'privacy/')}">${esc((PAGES[lang] || PAGES.en).navPrivacy)}</a>
-<span>${esc(t(lang, 'updated', { d: LASTMOD_TEXT }))}</span>
+<span>${esc(t(lang, 'updated', { d: LASTMOD_TEXT }))}</span>${lang === 'en' && p === '' ? PEERPUSH : ''}
 </div></footer>
 ${script ? `<script src="/app.js?v=${APP_VERSION}" defer></script>` : ''}${printJs ? `<script src="/print.js?v=${PRINT_VERSION}" defer></script>` : ''}<script src="/search.js?v=${SEARCH_VERSION}" defer></script>${config.gaId ? `<script src="/ga.js?v=${GA_VERSION}" defer></script>` : ''}
 </body>
@@ -1523,6 +1527,7 @@ function statics() {
   write('print.js', fs.readFileSync(path.join(__dirname, 'src', 'print.js'), 'utf8'));
   for (const lang of LANGS) write(`search/${lang}.json`, JSON.stringify(SEARCH[lang].sort((a, b) => a[2] - b[2])));
   fs.copyFileSync(path.join(__dirname, 'brand', 'logo-512-background.png'), path.join(DIST, 'logo.png'));
+  fs.copyFileSync(path.join(__dirname, 'brand', 'peerpush-badge.webp'), path.join(DIST, 'peerpush-badge.webp'));
   // Pinterest pin images (scripts/pin-images.js), served so brand/pins/pins.csv can bulk-upload them.
   const pinDir = path.join(__dirname, 'brand', 'pins');
   if (fs.existsSync(pinDir)) {
